@@ -36,6 +36,21 @@ button,select,input{background:#1b2330;border-color:#303a49;transition:backgroun
 dialog{max-height:90vh;overflow:auto}dialog .controls button{max-width:100%;overflow-wrap:anywhere}
 @media(max-width:900px){main{padding:12px}header{justify-content:center}.controls label{flex-basis:155px}.pads{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:600px){body{--left:116px}header,nav{padding:10px}header strong:after{display:none}#title{width:140px}#status{width:100%;text-align:center}.track b{width:97px}.grid button{height:31px}.grid .key,.grid .black{z-index:1}.controls{gap:6px}.controls label{flex-basis:100%}.lane .track{font-size:12px}#clock{font-size:15px}.row h2{width:auto}.pads button{font-size:12px}.grid button.off.key,.grid button.off.black{opacity:1}select{max-width:100%}}
+
+.trackHead{display:flex;align-items:center;position:sticky;left:0;z-index:3;background:#151d28}
+.trackHead .track{position:static;flex:1;min-width:0;align-self:stretch;padding-right:4px}
+.trackHead .track span:last-child{min-width:0}
+.trackHead .track b,.trackHead .track small{width:auto;max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.trash{width:40px;height:44px;flex:none;color:#ff98a4;background:transparent;border:0;padding:0}
+.trash:hover,.trash:focus-visible{background:#502433}
+@media(max-width:760px){body{--left:150px}}
+
+.pickBox{display:grid;place-items:center;align-self:stretch;min-width:30px;cursor:pointer}
+.pickBox input{width:17px;height:17px;accent-color:var(--lime);cursor:pointer}
+.trackHead.checked{box-shadow:inset 3px 0 var(--lime);background:#1d3936}
+.trackHead .track{padding-left:4px}
+.trackHead .badge{flex-shrink:0}
+@media(max-width:760px){body{--left:174px}.trackHead .track{padding-left:0}}
 </style>
 <header>
 <svg width="33" height="34" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"><path d="M3 14v7M10 7v20M17 3v28M24 10v14M31 14v6"/></svg>
@@ -55,6 +70,11 @@ dialog{max-height:90vh;overflow:auto}dialog .controls button{max-width:100%;over
 <div class="row"><h2>Arrangement</h2><small id="length"></small><div class="space"></div>
 <button id="undo">↶ Undo</button><button id="redo">↷ Redo</button>
 <button id="importAudio">↑ Audio</button><button id="add">＋ Track</button></div>
+<div class="row">
+<button id="selectedPlay" title="Preview checked tracks, ignoring mute and solo. WAV export uses the regular mix.">▶ Play selected</button>
+<button id="fullMix">Full mix</button><button id="clearSelection">Clear selection</button>
+<small id="selectionInfo" aria-live="polite"></small>
+</div>
 <section class="panel scroll" id="mix"></section>
 <section class="panel" id="editor"></section>
 <footer><span>Space · Play / pause　 A W S E D F T G Y H U J K · Play keys</span><div class="space"></div><span>Local studio　•　Musicworld</span></footer>
@@ -293,7 +313,45 @@ function preview(canvas,t,b,color){
  }
  }else for(const [s,n,d] of t.events)if(s>>4===b)g.fillRect((s%16)*20+3,74-(t.v===3?n*12:(n%24)*2.8),d*20-5,6)
 }
+const selectedTracks=new Set()
+let previewOnly=false
+function selectionUI(){
+ const count=selectedTracks.size
+ $('selectedPlay').disabled=!count
+ $('clearSelection').disabled=!count
+ $('selectedPlay').classList.toggle('on',previewOnly)
+ $('fullMix').classList.toggle('on',!previewOnly)
+ $('selectionInfo').textContent=previewOnly?'Previewing '+count+' · WAV uses regular mix':count?count+' selected':'Check tracks to preview them together'
+}
+function switchMix(only,start){
+ stop(false)
+ previewOnly=only
+ selectionUI()
+ if(start&&p.tracks.length)play()
+}
+$('selectedPlay').onclick=()=>switchMix(true,true)
+$('fullMix').onclick=()=>switchMix(false,playing)
+$('clearSelection').onclick=()=>{
+ if(previewOnly)stop(false)
+ selectedTracks.clear();previewOnly=false;draw()
+}
+function deleteTrack(i){
+ if(!p.tracks[i])return
+ let resume=playing
+ selectedTracks.delete(p.tracks[i])
+ if(previewOnly&&!selectedTracks.size){previewOnly=false;resume=false}
+ stop(false)
+ change(()=>{
+ p.tracks.splice(i,1)
+ if(i<idx)idx--
+ if(!p.tracks.length){idx=0;barLoop=false;shown=0}
+ })
+ if(resume&&p.tracks.length)play()
+}
 function draw(){
+ for(const t of selectedTracks)if(!p.tracks.includes(t))selectedTracks.delete(t)
+ if(!selectedTracks.size)previewOnly=false
+ selectionUI()
  idx=clamp(idx,0,p.tracks.length-1);bar=clamp(bar,0,p.bars-1)
  for(let key of ['title','tempo','master'])$(key).value=p[key]
  $('length').textContent=p.bars+' bars · '+(p.bars*16*step()).toFixed(1)+' s'
@@ -306,10 +364,26 @@ function draw(){
  p.tracks.forEach((t,i)=>{
  const lane=document.createElement('div'),c=colors[i%6]
  lane.style.setProperty('--c',c);lane.style.minWidth=width;lane.className='lane';mix.append(lane)
- const pick=btn(lane,'',()=>{idx=i;draw()},'track flex '+(idx===i?'active':''))
+ const head=document.createElement('div');head.className='trackHead';lane.append(head)
+ const label=document.createElement('label');label.className='pickBox'
+ const check=document.createElement('input');check.type='checkbox';check.checked=selectedTracks.has(t)
+ check.setAttribute('aria-label','Select track '+(i+1)+' · '+(t.name||voices[t.v]))
+ head.classList.toggle('checked',check.checked)
+ check.onchange=()=>{
+ if(check.checked)selectedTracks.add(t);else selectedTracks.delete(t)
+ head.classList.toggle('checked',check.checked)
+ if(previewOnly)switchMix(selectedTracks.size>0,playing&&selectedTracks.size>0)
+ else selectionUI()
+ }
+ label.append(check);head.append(label)
+ const pick=btn(head,'',()=>{idx=i;draw()},'track flex '+(idx===i?'active':''))
  pick.innerHTML='<span class="badge"><svg width="26" height="24" stroke="currentColor" stroke-width="2" stroke-linecap="round">'+[5,13,19,10,15,6].map((h,j)=>'<path d="M'+(3+j*4)+' '+(12-h/2)+'v'+h+'"/>').join('')+'</svg></span><span><b></b><small></small></span>'
  pick.querySelector('b').textContent=t.name||voices[t.v]
  pick.querySelector('small').textContent=(t.mute?'Muted':t.solo?'Solo':t.vol+'%')+'  ·  '+(t.audio?'Audio':t.v===3?'Rhythm':'Instrument')
+const trash=btn(head,'',()=>deleteTrack(i),'trash')
+ trash.title='Delete entire track '+(i+1)+' · '+(t.name||voices[t.v])
+ trash.setAttribute('aria-label',trash.title)
+ trash.innerHTML='<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>'
  const bars=document.createElement('div');bars.className='bars';lane.append(bars)
  for(let b=0;b<p.bars;b++){
  const cell=btn(bars,'',()=>{idx=i;bar=b;draw()},idx===i&&bar===b?'sel':'')
@@ -321,7 +395,13 @@ function draw(){
  editor();position()
 }
 function editor(){
- const t=current(),ed=$('editor'),kit=t.v===3
+ const t=current(),ed=$('editor')
+ if(!t){
+ ed.innerHTML='<div class="row"><h2>No tracks</h2><small>Add an instrument, import audio or record a take.</small></div>'
+ btn(ed,'＋ Add instrument',()=>$('add').click(),'primary')
+ return
+ }
+ const kit=t.v===3
  ed.style.setProperty('--c',colors[idx%6])
  ed.innerHTML='<div class="row" id="tools"><h2>'+(t.audio?'Audio clip':kit?'Beat sequencer':'Piano roll')+'</h2><small>Bar '+(bar+1)+'</small></div><div id="keys"></div><div class="controls" id="controls"></div>'
  const a=$('tools'),grid=$('keys'),ctrl=$('controls')
@@ -407,7 +487,7 @@ function editor(){
  btn(ctrl,'Duplicate layer',()=>change(()=>{p.tracks.splice(idx+1,0,JSON.parse(JSON.stringify(t)));idx++}))
  btn(ctrl,'＋ Bar',()=>{if(p.bars<64)change(()=>p.bars++)})
  if(p.bars>1)btn(ctrl,'− Last bar',()=>change(()=>{stop();p.bars--;p.tracks.forEach(t=>t.events=t.events.filter(e=>e[0]<p.bars*16))}))
- if(p.tracks.length>1)btn(ctrl,'Delete track',()=>change(()=>p.tracks.splice(idx,1)))
+ btn(ctrl,'Delete entire track',()=>deleteTrack(idx))
 }
 function dialog(title,html=''){
  $('heading').textContent=title;$('body').innerHTML=html
@@ -499,7 +579,7 @@ function audition(n){const c=audio();sound(c,master(c),current(),n,c.currentTime
 function schedule(c,out,s,time){
  const solo=p.tracks.some(t=>t.solo)
  for(const t of p.tracks){
- if(t.mute||solo&&!t.solo)continue
+ if((c===ctx&&previewOnly)?!selectedTracks.has(t):(t.mute||solo&&!t.solo))continue
  if(t.audio){if(Math.floor(t.start)===s)sound(c,out,t,0,time+(t.start-s)*step(),0)
  else if(c===ctx&&resumeStep===s&&s>t.start){
  const trim=t.trim+(s-t.start)*step()*rate(t)
@@ -541,7 +621,7 @@ document.onkeydown=e=>{
  if($('modal').open||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)||e.repeat||e.ctrlKey||e.metaKey)return
  if(e.code==='Space'){e.preventDefault();$('play').click();return}
  const i='awsedftgyhujk'.indexOf(e.key.toLowerCase()),t=current()
- if(i>=0&&!t.audio&&(t.v!==3||i<6))t.v===3?pad(i):audition(t.base+i)
+ if(t&&i>=0&&!t.audio&&(t.v!==3||i<6))t.v===3?pad(i):audition(t.base+i)
 }
 function download(blob,ext){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=p.title+ext;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)
@@ -644,7 +724,7 @@ $('tune').onclick=async()=>{
  finally{$('tune').disabled=false}
 }
 async function loadSong(q){
- if(!Object.hasOwnProperty.call(modes,q.mode||'Chromatic')||!Array.isArray(q.tracks)||!Number.isInteger(q.bars)||q.bars<1||q.bars>64||!(q.tempo>=45&&q.tempo<=220)||!q.tracks?.length)throw Error()
+ if(!Object.hasOwnProperty.call(modes,q.mode||'Chromatic')||!Array.isArray(q.tracks)||!Number.isInteger(q.bars)||q.bars<1||q.bars>64||!(q.tempo>=45&&q.tempo<=220))throw Error()
  for(const t of q.tracks){
  if(!Array.isArray(t.events)||!Number.isInteger(t.base)||!Number.isFinite(t.vol)||!Number.isFinite(t.pitch))throw Error()
  if(t.audio){if(!Number.isFinite(t.trim)||!Number.isFinite(t.end))throw Error();await decode(t.audio)}
