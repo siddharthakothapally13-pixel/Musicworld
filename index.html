@@ -59,6 +59,13 @@ dialog{max-height:90vh;overflow:auto}dialog .controls button{max-width:100%;over
 .trackHead .track{padding-left:4px}
 .trackHead .badge{flex-shrink:0}
 @media(max-width:760px){body{--left:174px}.trackHead .track{padding-left:0}}
+#modal:has(#engine){width:min(510px,96vw)}
+#extractSource select,#engine,#extractProgress{width:100%;max-width:100%;accent-color:var(--lime)}
+.parts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}
+.parts label{padding:10px;background:#111822;border-radius:8px;color:white;cursor:pointer}
+.parts input{accent-color:var(--lime);vertical-align:middle}
+#engineInfo,#extractStatus{color:#becbd9;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#extractStatus{color:var(--lime)}#fromSec,#toSec{width:100px}
 </style>
 <header>
 <svg width="33" height="34" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"><path d="M3 14v7M10 7v20M17 3v28M24 10v14M31 14v6"/></svg>
@@ -77,7 +84,7 @@ dialog{max-height:90vh;overflow:auto}dialog .controls button{max-width:100%;over
 <main>
 <div class="row"><h2>Arrangement</h2><small id="length"></small><div class="space"></div>
 <button id="undo">↶ Undo</button><button id="redo">↷ Redo</button>
-<button id="importAudio">↑ Audio</button><button id="add">＋ Track</button></div>
+<button id="importAudio">↑ Import audio</button><button id="extractAudio">Extract audio</button><button id="add">＋ Track</button></div>
 <div class="row">
 <button id="selectedPlay" title="Preview checked tracks, ignoring mute and solo. WAV export uses the regular mix.">▶ Play selected</button>
 <button id="fullMix">Full mix</button><button id="clearSelection">Clear selection</button>
@@ -88,7 +95,7 @@ dialog{max-height:90vh;overflow:auto}dialog .controls button{max-width:100%;over
 <footer><span>Space · Play / pause　 A W S E D F T G Y H U J K · Play keys</span><div class="space"></div><span>Local studio　•　Musicworld</span></footer>
 </main>
 <dialog id="modal"><div class="row"><h2 id="heading"></h2><div class="space"></div><button onclick="modal.close()">✕</button></div><div id="body"></div></dialog>
-<input hidden type="file" id="file" accept="audio/*"><input hidden type="file" id="open" accept=".json">
+<input hidden type="file" id="file" accept="audio/*,video/*,.wav,.flac,.mp3,.m4a,.ogg" multiple><input hidden type="file" id="open" accept=".json">
 <script>
 'use strict'
 const $=id=>document.getElementById(id), colors=['#ae94ff','#58dfc1','#ffb474','#7ec1ff','#ff86ad','#e8dc70']
@@ -158,6 +165,8 @@ function clipTools(a,grid,t,buf){
  t.end=cut;p.tracks.splice(++idx,0,part)
  })
  })
+ btn(a,'Extract audio',()=>extractionPanel(t))
+ btn(a,'↓ Clip WAV',async()=>download(wav(await stereoClip(t)),' - '+t.name+'.wav'))
  btn(a,'Vocal lab',()=>vocalPanel(t,buf),'primary')
 }
 function vocalPanel(t,buf){
@@ -296,7 +305,7 @@ function save(){
  }catch{statusMsg('Download a backup')}
  },250)
 }
-function mark(){historyList.push(JSON.parse(JSON.stringify(p)));if(historyList.length>50)historyList.shift();future=[]}
+function mark(){historyList.push({...p,tracks:p.tracks.map(t=>({...t,events:t.events.map(e=>e.slice())}))});if(historyList.length>50)historyList.shift();future=[]}
 function change(fn){mark();fn();draw();save()}
 function travel(from,to){if(!from.length)return;stop();to.push(p);p=from.pop();draw();save()}
 $('undo').onclick=()=>travel(historyList,future)
@@ -464,7 +473,7 @@ function editor(){
  composition(a,t,kit)
  const here=e=>e[0]>>4===bar
  btn(a,'Copy →',()=>change(()=>{
- if(bar+1===p.bars){if(p.bars===64)return;p.bars++}
+ if(bar+1===p.bars){if(p.bars===256)return;p.bars++}
  let copy=t.events.filter(here).map(([s,n,d])=>[s+16,n,d]);bar++
  t.events=t.events.filter(e=>!here(e)).concat(copy)
  }))
@@ -508,8 +517,8 @@ function editor(){
  }
  }
  }
- btn(ctrl,'Duplicate layer',()=>change(()=>{p.tracks.splice(idx+1,0,JSON.parse(JSON.stringify(t)));idx++}))
- btn(ctrl,'＋ Bar',()=>{if(p.bars<64)change(()=>p.bars++)})
+ btn(ctrl,'Duplicate layer',()=>change(()=>{p.tracks.splice(idx+1,0,{...t,events:t.events.map(e=>e.slice())});idx++}))
+ btn(ctrl,'＋ Bar',()=>{if(p.bars<256)change(()=>p.bars++)})
  if(p.bars>1)btn(ctrl,'− Last bar',()=>change(()=>{stop();p.bars--;p.tracks.forEach(t=>t.events=t.events.filter(e=>e[0]<p.bars*16))}))
  btn(ctrl,'Delete entire track',()=>deleteTrack(idx))
 }
@@ -690,24 +699,266 @@ $('export').onclick=async()=>{
 async function decode(data){
  if(!buffers.has(data)){
  if(!/^data:[^,]*;base64,/.test(data))throw Error()
- const bytes=Uint8Array.from(atob(data.split(',')[1]),s=>s.charCodeAt(0))
+ const raw=atob(data.slice(data.indexOf(',')+1)),bytes=new Uint8Array(raw.length)
+ for(let j=0;j<raw.length;j++)bytes[j]=raw.charCodeAt(j)
  buffers.set(data,await audio().decodeAudioData(bytes.buffer))
  }
  return buffers.get(data)
 }
 async function addAudio(blob,name,start){
  try{
- const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob)})
- const buf=await decode(data)
+ const buf=await audio().decodeAudioData(await blob.arrayBuffer())
+ const data=await toURL(blob)
+ buffers.set(data,buf)
  change(()=>{
- p.bars=Math.min(64,Math.max(p.bars,Math.ceil((start+buf.duration/step())/16)))
+ p.bars=Math.min(256,Math.max(p.bars,Math.ceil((start+buf.duration/step())/16)))
  idx=p.tracks.push({...track(-1),audio:data,name,start,trim:0,end:buf.duration,fx:0,tone:100})-1
  })
- if(start+buf.duration/step()>1024)alert('Only the first 64 bars play. Trim the clip or reduce tempo.')
+ if(start+buf.duration/step()>4096)alert('Only the first 256 bars play. Trim the clip or reduce tempo.')
+ return current()
  }catch{statusMsg('Could not read audio')}
 }
-$('importAudio').onclick=()=>$('file').click()
-$('file').onchange=e=>{const f=e.target.files[0];if(f)addAudio(f,f.name,bar*16);e.target.value=''}
+// Local separation worker. Only runtime and model downloads use the network.
+function separationWorker(){
+ const N=343980,rate=44100
+ const report=(message,value)=>postMessage({message,value})
+ async function modelSession(cpu){
+ const base='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/'
+ report('Loading ONNX Runtime…',.01)
+ importScripts(base+'ort.webgpu.min.js')
+ const runtime=self.ort
+ runtime.env.wasm.wasmPaths=base
+ runtime.env.wasm.numThreads=1
+ const url='https://huggingface.co/kramp/htdemucs-6s-webgpu-onnx/resolve/main/htdemucs_6s.onnx'
+ report('Loading six-stem model…',.02)
+ const response=await fetch(url,{cache:'force-cache',credentials:'omit'})
+ if(!response.ok)throw Error('Model download failed ('+response.status+')')
+ const reader=response.body.getReader(),parts=[]
+ let bytes=0
+ while(true){
+ const {done,value}=await reader.read()
+ if(done)break
+ parts.push(value);bytes+=value.length
+ report('Model · '+Math.round(bytes/1e6)+' MB loaded',Math.min(.27,.27*bytes/285000000))
+ }
+ const model=new Uint8Array(bytes)
+ let offset=0
+ for(const part of parts){model.set(part,offset);offset+=part.length}
+ parts.length=0
+ const gpu=!cpu&&self.navigator.gpu&&await self.navigator.gpu.requestAdapter().catch(()=>null)
+ report(gpu?'Starting GPU…':'Starting CPU…',.28)
+ const create=executionProviders=>runtime.InferenceSession.create(model,{executionProviders,graphOptimizationLevel:'basic'})
+ if(gpu){
+ try{return await create(['webgpu','wasm'])}
+ catch{report('GPU unavailable · starting CPU…',.29)}
+ }
+ return create(['wasm'])
+ }
+ async function separate(input,ids,mode){
+ const len=input[0].length,outputs=ids.map(()=>[new Float32Array(len),new Float32Array(len)])
+ if(mode==='quick'){
+ // A complementary mid/side crossover. The four layers sum back to the original.
+ const low=1-Math.exp(-2*Math.PI*160/rate),top=1-Math.exp(-2*Math.PI*6500/rate)
+ let bass=0,body=0
+ for(let i=0;i<len;i++){
+ const mid=(input[0][i]+input[1][i])*.5,side=input[0][i]-mid
+ bass+=low*(mid-bass);body+=top*(mid-body)
+ for(let k=0;k<ids.length;k++){
+ const id=ids[k],value=id===0?bass:id===1?body-bass:id===2?side:mid-body
+ outputs[k][0][i]=value;outputs[k][1][i]=id===2?-value:value
+ }
+ }
+ return outputs
+ }
+ const session=await modelSession(mode==='cpu')
+ const overlap=Math.floor(N/4),stride=N-overlap
+ const weights=new Float32Array(len)
+ const inputName=session.inputNames[0],outputName=session.outputNames[0]
+ const count=1+Math.ceil(Math.max(0,len-N)/stride)
+ for(let chunk=0;chunk<count;chunk++){
+ const start=chunk*stride,size=Math.min(len-start,N),pad=chunk===0&&size<N?Math.floor((N-size)/2):0
+ report('Separating section '+(chunk+1)+' of '+count,.3+.68*chunk/count)
+ const data=new Float32Array(2*N)
+ for(let ch=0;ch<2;ch++)data.set(input[ch].subarray(start,start+size),ch*N+pad)
+ const tensor=new self.ort.Tensor('float32',data,[1,2,N])
+ const result=await session.run({[inputName]:tensor})
+ const output=result[outputName],samples=output.data
+ if(samples.length!==12*N)throw Error('Unexpected six-stem model output')
+ for(let j=0;j<size;j++){
+ const weight=Math.min(1,chunk?(j+1)/overlap:1,chunk<count-1?(size-j)/overlap:1)
+ weights[start+j]+=weight
+ for(let k=0;k<ids.length;k++)for(let ch=0;ch<2;ch++){
+ const value=samples[(ids[k]*2+ch)*N+pad+j]
+ if(!Number.isFinite(value))throw Error('Invalid model output. Retry in CPU mode.')
+ outputs[k][ch][start+j]+=value*weight
+ }
+ }
+ output.dispose?.();tensor.dispose?.()
+ }
+ for(const pair of outputs)for(const channel of pair)for(let j=0;j<len;j++)channel[j]/=weights[j]
+ await session.release()
+ return outputs
+ }
+ self.onmessage=async e=>{
+ try{
+ const {input,ids,mode}=e.data
+ const results=await separate(input,ids,mode)
+ postMessage({results},results.flat().map(x=>x.buffer))
+ }catch(err){postMessage({error:String(err.message||err).slice(0,220)})}
+ }
+}
+const stemNames=['Drums','Bass','Other','Vocals','Guitar','Piano']
+const quickNames=['Center bass','Center mids','Stereo sides','Center highs']
+async function stereoClip(t,from=t.trim,to=t.end){
+ const source=buffers.get(t.audio)
+ const c=new OfflineAudioContext(2,Math.max(1,Math.round((to-from)*44100)),44100)
+ const player=c.createBufferSource();player.buffer=source;player.connect(c.destination);player.start(0,from)
+ return c.startRendering()
+}
+function checkModel(){
+ $('modal').close()
+ const box=dialog('Check AI engine','<p>Tests six outputs with a short synthetic signal. No project files are used. First run loads about 285 MB of model data plus ONNX Runtime.</p><p role="status" id="modelStatus">Close this window to cancel.</p>')
+ const button=btn(box,'Run AI test',()=>{
+ const status=$('modelStatus')
+ button.disabled=true
+ const url=URL.createObjectURL(new Blob(['('+separationWorker.toString()+')()'],{type:'text/javascript'}))
+ const worker=new Worker(url);URL.revokeObjectURL(url)
+ function finish(text){status.textContent=text;button.disabled=false;worker.terminate()}
+ $('modal').addEventListener('close',()=>worker.terminate(),{once:true})
+ worker.onerror=()=>finish('Worker failed to start. Try a current desktop browser.')
+ worker.onmessage=({data})=>{
+ if(data.error)finish('AI unavailable · '+data.error)
+ else if(data.results){
+ const valid=data.results.length===6&&data.results.every(pair=>pair.length===2&&pair.every(c=>c.length===44100&&c.every(Number.isFinite)))
+ const active=data.results.some(pair=>pair[0].some(x=>Math.abs(x)>.001))
+ finish(valid&&active?'AI test passed · six stereo outputs.':'Model output validation failed.')
+ }else status.textContent=data.message
+ }
+ const tone=Float32Array.from({length:44100},(_,i)=>.2*Math.sin(2*Math.PI*220*i/44100))
+ worker.postMessage({input:[tone,tone],ids:[0,1,2,3,4,5],mode:'auto'})
+ },'primary')
+}
+function extractionPanel(t){
+ const box=dialog('Extract audio',`
+ <div id="extractSource"></div>
+ <p><small>Choose a trimmed audio track. Processing uses the original sound before mixer effects.</small></p>
+ <select id="engine" aria-label="Separation method">
+ <option value="auto">AI · Six stems · GPU preferred</option>
+ <option value="cpu">AI · Six stems · CPU</option>
+ <option value="quick">Offline · Stereo and frequency layers</option>
+ </select>
+ <p id="engineInfo"></p>
+ <div class="parts"></div>
+ <div class="row"><label>From (s) <input id="fromSec" type="number" step=".01"></label>
+ <label>To (s) <input id="toSec" type="number" step=".01"></label></div>
+ <progress id="extractProgress" max="1" value="0"></progress>
+ <p role="status" id="extractStatus"></p>
+ <div class="row"><button id="goExtract" class="primary">Extract to tracks</button><button id="dryDownload">↓ Source WAV</button></div>`)
+ const engine=$('engine'),info=$('engineInfo'),parts=box.querySelector('.parts'),msg=$('extractStatus'),progress=$('extractProgress')
+ const tracks=p.tracks.filter(x=>x.audio)
+ const choice=document.createElement('select');choice.setAttribute('aria-label','Source recording')
+ tracks.forEach((a,i)=>choice.add(new Option(a.name,i,false,a===t)))
+ $('extractSource').append(choice)
+ function source(){
+ t=tracks[+choice.value]
+ $('fromSec').value=t.trim;$('toSec').value=t.end
+ msg.textContent='Original stays available, muted. Undo reverses the extraction.'
+ }
+ source();choice.onchange=source
+ function mode(){
+ const quick=engine.value==='quick'
+ info.textContent=quick?'Splits by stereo position and frequency, not individual instruments. Mono files have silent sides.':'Demucs · Approx. 285 MB model plus runtime from Hugging Face and jsDelivr. Runs on this device. Use a laptop and try 10 seconds first. Other may contain several instruments. Bleed is possible.'
+ parts.innerHTML=''
+ for(const [i,name] of (quick?quickNames:stemNames).entries()){
+ const label=document.createElement('label')
+ label.innerHTML='<input type="checkbox" checked value="'+i+'"> '+name
+ parts.append(label)
+ }
+ }
+ mode();engine.onchange=mode
+ let worker,closed=false
+ function cleanup(){worker?.terminate();worker=null}
+ $('modal').addEventListener('close',()=>{closed=true;cleanup()},{once:true})
+ function interval(){
+ const a=$('fromSec'),b=$('toSec')
+ const from=+a.value,to=+b.value
+ if(!a.value||!b.value||from<t.trim||to>t.end+.000001||to<=from)throw Error('Choose a range inside '+t.trim.toFixed(3)+' – '+t.end.toFixed(3)+' seconds.')
+ return {from,to}
+ }
+ $('dryDownload').onclick=async()=>{
+ try{const {from,to}=interval();download(wav(await stereoClip(t,from,to)),' - '+t.name+'.wav')}
+ catch(e){msg.textContent=e.message}
+ }
+ const busy=value=>box.querySelectorAll('button,input,select').forEach(el=>el.disabled=value)
+ $('goExtract').onclick=async()=>{
+ try{
+ const {from,to}=interval(),ids=[...parts.querySelectorAll(':checked')].map(el=>+el.value)
+ if(!ids.length)throw Error('Select at least one output.')
+ const names=engine.value==='quick'?quickNames:stemNames
+ const start=t.start+(from-t.trim)/step()/rate(t)
+ if(start>=4096)throw Error('Move the source earlier or lower the tempo to fit the timeline.')
+ stop();busy(true);msg.textContent='Preparing stereo audio…'
+ const buf=await stereoClip(t,from,to)
+ if(closed)return
+ const input=[buf.getChannelData(0).slice(),buf.getChannelData(1).slice()]
+ const url=URL.createObjectURL(new Blob(['('+separationWorker.toString()+')()'],{type:'text/javascript'}))
+ try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
+ const results=await new Promise((resolve,reject)=>{
+ worker.onmessage=({data})=>{
+ if(data.error)reject(Error(data.error))
+ else if(data.results)resolve(data.results)
+ else {msg.textContent=data.message;progress.value=data.value}
+ }
+ worker.onerror=()=>reject(Error('Worker unavailable. Check your browser settings.'))
+ worker.postMessage({input,ids,mode:engine.value},input.map(x=>x.buffer))
+ })
+ cleanup()
+ const layers=[]
+ for(const [i,pair] of results.entries()){
+ if(closed)return
+ const layer=audio().createBuffer(2,buf.length,44100)
+ pair.forEach((data,ch)=>layer.copyToChannel(data,ch))
+ msg.textContent='Saving '+names[ids[i]]+'…'
+ const data=await toURL(wav(layer))
+ buffers.set(data,layer)
+ layers.push({...track(-1),name:names[ids[i]]+' · '+t.name,audio:data,trim:0,end:layer.duration,start,pitch:t.pitch,vol:t.vol,tone:100,fx:0,solo:t.solo})
+ }
+ if(closed||!p.tracks.includes(t))return
+ change(()=>{
+ p.bars=Math.min(256,Math.max(p.bars,Math.ceil((start+(to-from)/step()/rate(t))/16)))
+ t.mute=true;t.solo=false;idx=p.tracks.indexOf(t)+1;p.tracks.splice(idx,0,...layers)
+ selectedTracks.clear();layers.forEach(x=>selectedTracks.add(x));previewOnly=false
+ barLoop=false;bar=Math.min(p.bars-1,Math.floor(start/16));shown=Math.min(p.bars*16-1,Math.floor(start))
+ })
+ $('modal').close();statusMsg('Layers ready · Play selected')
+ }catch(e){
+ cleanup();busy(false);progress.value=0
+ msg.textContent=e.message+(engine.value==='quick'?'':' If the model cannot load, try CPU or offline layers.')
+ }
+ }
+}
+let extractAfter=false
+function pickAudio(extract){
+ extractAfter=extract;$('file').multiple=!extract;$('file').click()
+}
+$('importAudio').onclick=()=>pickAudio(false)
+$('extractAudio').onclick=()=>{
+ const source=current()?.audio?current():p.tracks.find(x=>x.audio)
+ if(source)extractionPanel(source)
+ else pickAudio(true)
+}
+async function importFiles(files,extract=false){
+ const start=bar*16
+ for(const file of files){
+ statusMsg('Importing '+file.name+'…')
+ const added=await addAudio(file,file.name,start)
+ if(!added){alert('Cannot decode '+file.name+'. Try WAV or MP3. Video requires a browser-supported audio stream.');continue}
+ if(extract){extractionPanel(added);break}
+ }
+}
+$('file').onchange=e=>{const files=Array.from(e.target.files);e.target.value='';importFiles(files,extractAfter)}
+$('mix').ondragover=e=>{if(Array.from(e.dataTransfer.types).includes('Files'))e.preventDefault()}
+$('mix').ondrop=e=>{if(e.dataTransfer.files.length){e.preventDefault();importFiles(Array.from(e.dataTransfer.files))}}
 let rec,stream
 async function mic(){
  if(stream)throw Error('Close the active microphone first')
@@ -766,7 +1017,7 @@ $('tune').onclick=async()=>{
  finally{$('tune').disabled=false}
 }
 async function loadSong(q){
- if(!Object.hasOwnProperty.call(modes,q.mode||'Chromatic')||!Array.isArray(q.tracks)||!Number.isInteger(q.bars)||q.bars<1||q.bars>64||!(q.tempo>=45&&q.tempo<=220))throw Error()
+ if(!Object.hasOwnProperty.call(modes,q.mode||'Chromatic')||!Array.isArray(q.tracks)||!Number.isInteger(q.bars)||q.bars<1||q.bars>256||!(q.tempo>=45&&q.tempo<=220))throw Error()
  for(const t of q.tracks){
  if(!Array.isArray(t.events)||!Number.isInteger(t.base)||!Number.isFinite(t.vol)||!Number.isFinite(t.pitch))throw Error()
  if(t.audio){if(!Number.isFinite(t.trim)||!Number.isFinite(t.end))throw Error();await decode(t.audio)}
@@ -792,6 +1043,7 @@ $('project').onclick=()=>{
  })
  })
  }
+ btn(box,'Check AI engine',checkModel)
  btn(box,'Save project file',()=>download(new Blob([JSON.stringify(p)],{type:'application/json'}),'.json'),'primary')
  btn(box,'Open file',()=>$('open').click())
  for(let demo of [false,true])btn(box,demo?'Load demo':'New project',()=>{$('modal').close();loadSong(fresh(demo))})
