@@ -1,43 +1,27 @@
-# Soundloom
+# Soundloom · Musicworld
 
-A local-first music creation studio with three coordinated workflows: lyric writing, track briefs, and lyric-video planning.
+A personal browser music studio. All audio processing, microphone capture and project storage run on your device. No dependencies, accounts, paid services or external samples.
 
-## Run it
+## Start on Windows
 
-1. Copy `api/.env.example` to `api/.env` and set `ALLOWED_ORIGINS` for your frontend address.
-2. Start the API:
-   ```powershell
-   cd api
-   py -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   pip install -r requirements.txt
-   cd ..
-   uvicorn api.main:app --reload --port 8000
-   ```
-3. In another terminal, start the UI:
-   ```powershell
-   cd frontend
-   npm install
-   npm run dev
-   ```
+Download the repository using **Code → Download ZIP** and extract it. Open the folder in VS Code, open Terminal and run:
 
-The app runs in a useful demo mode when provider credentials are absent. Add provider keys only to `api/.env`; they are never accepted by or returned to the frontend.
+    py -m http.server 8000 --bind 127.0.0.1
 
-## Vercel
+Open http://localhost:8000 in Chrome or Edge. You can also open index.html directly for basic composition. Use localhost or HTTPS for microphone permissions and consistent storage.
 
-This repository is configured as one deployment: Vite builds the frontend and the root `app.py` exports FastAPI as the Vercel Function. In Vercel Project Settings, set `ALLOWED_ORIGINS` to the deployed site URL and add any optional provider variables from `api/.env.example`. Never set `VITE_API_URL` for the deployed project; same-origin `/api` routes keep server secrets out of the browser bundle.
+## First session
 
-## Provider security
+1. Press Space to hear Afterglow or choose Project → New project for empty tracks.
+2. Select a coloured bar. Choose a note length and click cells in the piano roll to add or remove notes. Change octave to reach higher and lower notes. Copy → replaces the following bar on the selected track. Use Undo to recover edits.
+3. Play notes with A W S E D F T G Y H U J K. These keys audition sounds. Enter notes with the grid. Use the drum track for six percussion sounds.
+4. Use headphones. Record starts microphone capture at the selected bar or the current playback step. Press End take to add the recording. For backing music press Play first. Audio imports start at the selected bar. Trim and End use seconds. Start step counts sixteenth notes from zero.
+5. Select a track to set level, pan, pitch in semitones, tone, echo, mute or solo. Restart playback to hear adjustments to an already playing audio clip. Tuner measures one sustained note at a time against A4 = 440 Hz.
+6. Write lyrics and production notes in Lyrics. Project → Save project file downloads editable JSON including audio. Open file restores it. The browser autosaves one session per origin. Keep backups before changing projects or clearing site data.
+7. Export WAV renders one pass of the arrangement with a 1.5 second tail, excluding the metronome. Output is 16-bit stereo PCM at 44.1 kHz.
 
-- `api/providers/` is the only integration boundary for LLM, music, and video services.
-- API keys are read once from environment variables and are excluded from response models and logs.
-- FastAPI uses a restrictive CORS allowlist, security headers, request-size limits, validated schemas, and lightweight rate limits.
-- FFmpeg receives generated local filenames only; no user-controlled shell strings are executed.
+## Scope
 
-## APIs
+Up to 64 bars in 4/4, 45–220 BPM. Synthesized instruments, no plug-in hosting or sample libraries. Audio pitch changes also affect speed. The tuner provides feedback, without automatic vocal correction. Clips extending beyond the arrangement can be cut off. Recording latency and supported audio formats depend on your browser and device. Long takes and undo history can consume significant memory. Only open trusted project files.
 
-- `POST /api/lyrics/generate`
-- `POST /api/music/generate`
-- `POST /api/video/generate`
-- `POST /api/library/search` - MusicBrainz metadata search plus optional CC0 Freesound samples
-- `GET /api/health`
+The complete app is in index.html. The earlier planning document described a separate API and frontend. Neither is needed to run this version.
