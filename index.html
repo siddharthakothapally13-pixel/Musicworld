@@ -16,7 +16,15 @@ main{max-width:1600px;margin:auto;padding:18px 3vw}.row{flex-wrap:wrap;margin:0 
 .track.active{border-color:var(--c);background:#272b32}.badge{color:var(--c);background:color-mix(in srgb,var(--c) 13%,transparent);width:36px;height:36px;display:grid;place-items:center;border-radius:8px}
 .track b{display:block;max-width:126px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .bars{display:flex;position:relative;min-width:0;background:repeating-linear-gradient(90deg,#ffffff09 0 1px,transparent 1px 6.25%)}.bars button{flex:1;border-radius:5px;margin:5px 1px;padding:0;background:color-mix(in srgb,var(--c) 14%,#121417);border:1px solid color-mix(in srgb,var(--c) 28%,transparent);color:var(--c);min-width:0}.bars button.sel{border-color:var(--c);background:color-mix(in srgb,var(--c) 25%,#121417)}canvas{display:block;width:100%;height:44px}
-.ruler{display:flex;color:#999faa;font:11px monospace}.ruler span{flex:1;padding:8px;border-left:1px solid var(--line)}.head{position:absolute;background:white;width:1px;height:100%;pointer-events:none;box-shadow:0 0 5px #ffffff80}
+.ruler{display:flex;color:#999faa;font:11px monospace}.ruler span{flex:1;padding:8px;border-left:1px solid var(--line)}
+#timeline{position:relative;isolation:isolate}
+#timeline>.lane:first-child{position:sticky;top:0;z-index:4;background:#151d28}
+.ruler{cursor:crosshair;touch-action:pan-y;user-select:none}
+.ruler span{padding:12px 8px 6px}
+#playhead{position:absolute;top:0;bottom:0;left:var(--left);width:1px;pointer-events:none;z-index:5;will-change:transform}
+#playhead:before{content:"";position:absolute;inset:8px 0 0;background:white;box-shadow:0 0 4px #ffffff55}
+#playhead:after{content:"";display:block;position:sticky;top:5px;margin-left:-3px;width:7px;height:7px;background:white;border-radius:50%;box-shadow:0 0 4px #ffffff88}
+
 #editor{padding:16px}.grid{display:grid;grid-template-columns:54px repeat(16,1fr);gap:3px;min-width:650px}.grid button{padding:0;height:20px;border:none;border-radius:4px;background:#262a31;font-size:11px}.grid button.alt{background:#30353e}.grid button.hit{background:var(--c);color:#101318}.grid button.now{box-shadow:inset 0 0 0 1px white}.grid button.key{background:#e6e8ec;color:#111}.grid button.black{background:#090a0d;color:#ccc}.grid small{text-align:center}.controls{padding-top:14px;display:flex;gap:18px;flex-wrap:wrap;align-items:center}
 dialog{background:#1b1e24;color:white;border:1px solid #40454c;border-radius:16px;width:min(440px,95vw);padding:24px}dialog::backdrop{background:#000a}textarea{width:100%;height:240px}#pitch{text-align:center;font:26px monospace;padding:24px;color:var(--lime)}footer{flex-wrap:wrap}#status{color:var(--lime)}#mix{max-height:390px}#keys{overflow:auto}button:focus-visible{outline:2px solid white}
 @media(max-width:760px){body{--left:145px}.track{padding:8px}.badge{display:none}header,nav,.row{gap:6px}button,select{padding:8px}header .space{display:none}#title{width:135px}.row h2{width:100%}#editor{padding:10px}.grid .key,.grid .black{position:sticky;left:0;z-index:1}}
@@ -356,10 +364,11 @@ function draw(){
  for(let key of ['title','tempo','master'])$(key).value=p[key]
  $('length').textContent=p.bars+' bars · '+(p.bars*16*step()).toFixed(1)+' s'
  $('undo').disabled=!historyList.length;$('redo').disabled=!future.length
- const mix=$('mix');mix.innerHTML=''
+ const scroll=$('mix'),mix=document.createElement('div')
+ mix.id='timeline';scroll.innerHTML='';scroll.append(mix)
  const width='calc(var(--left) + '+Math.max(530,p.bars*135)+'px)'
  mix.innerHTML='<div class="lane"><div class="track"><small>TRACKS　 /　'+p.tracks.length+'</small></div><div class="ruler"></div></div>'
- mix.firstChild.style.minWidth=width
+ mix.style.minWidth=width
  for(let b=0;b<p.bars;b++)mix.querySelector('.ruler').innerHTML+='<span>'+String(b+1).padStart(2,'0')+'</span>'
  p.tracks.forEach((t,i)=>{
  const lane=document.createElement('div'),c=colors[i%6]
@@ -390,8 +399,23 @@ const trash=btn(head,'',()=>deleteTrack(i),'trash')
  cell.setAttribute('aria-label','Track '+(i+1)+' bar '+(b+1))
  cell.innerHTML='<canvas width="320" height="88"></canvas>';preview(cell.firstChild,t,b,c)
  }
- bars.insertAdjacentHTML('beforeend','<div class="head"></div>')
+
  })
+ mix.insertAdjacentHTML('beforeend','<div id="playhead" aria-hidden="true"></div>')
+ const ruler=mix.querySelector('.ruler')
+ ruler.title='Click or drag to set playback position'
+ function seek(e){
+ const bounds=ruler.getBoundingClientRect()
+ shown=clamp(Math.floor((e.clientX-bounds.left)*p.bars*16/bounds.width),0,p.bars*16-1)
+ bar=shown>>4;stepStart=null;position()
+ }
+ let resume=false
+ ruler.onpointerdown=e=>{
+ if(e.button!==0)return
+ resume=playing;stop(false);ruler.setPointerCapture(e.pointerId);seek(e)
+ }
+ ruler.onpointermove=e=>{if(ruler.hasPointerCapture(e.pointerId))seek(e)}
+ ruler.onlostpointercapture=()=>{draw();if(resume)play()}
  editor();position()
 }
 function editor(){
@@ -589,9 +613,27 @@ function schedule(c,out,s,time){
  }
  if(click&&c===ctx&&s%4===0)sound(c,out,{...track(7),fx:0,vol:35},s%16?88:96,time,.01)
 }
+// Anchor motion to scheduled audio time so display frame rate cannot change tempo.
+let stepStart=null,frameId=0
+function paintHead(){
+ const mix=$('mix'),ruler=mix.querySelector('.ruler'),head=$('playhead')
+ if(!head)return
+ const fraction=playing&&stepStart!==null?clamp((ctx.currentTime-stepStart)/step(),0,1):0
+ const width=ruler.clientWidth,view=mix.clientWidth-ruler.offsetLeft
+ const x=clamp((shown+fraction)*width/(p.bars*16),1,width-2)
+ if((playing||shown===0)&&view>0&&(x<mix.scrollLeft||x>mix.scrollLeft+view-6)){
+ mix.scrollLeft=Math.max(0,x-view*.18)
+ }
+ head.style.transform='translateX('+x+'px)'
+}
+function animateHead(){
+ if(!playing)return
+ paintHead();frameId=requestAnimationFrame(animateHead)
+}
+window.addEventListener('resize',paintHead)
 function position(){
  $('clock').textContent=String(1+(shown>>4)).padStart(3,'0')+'.'+(1+Math.floor(shown%16/4))+'.'+(shown%4+1)
- document.querySelectorAll('.head').forEach(el=>el.style.left=100*shown/(p.bars*16)+'%')
+ paintHead()
  document.querySelectorAll('.now').forEach(el=>el.classList.remove('now'))
  if(playing)document.querySelectorAll('[data-step="'+shown+'"]').forEach(el=>el.classList.add('now'))
 }
@@ -604,14 +646,14 @@ function tick(){
  if(next>=p.bars*16){if(loop)next=0;else{if(now>=when)stop();break}}
  schedule(ctx,bus,next,when);resumeStep=-1;queue.push([when,next++]);when+=step()
  }
- while(queue.length&&queue[0][0]<=now){shown=queue.shift()[1];position()}
+ while(queue.length&&queue[0][0]<=now){[stepStart,shown]=queue.shift();position()}
 }
 setInterval(tick,20)
 function play(){
- audio();bus=master(ctx);playing=true;next=shown;resumeStep=shown;when=ctx.currentTime+.04;$('play').textContent='Ⅱ';tick()
+ audio();bus=master(ctx);playing=true;next=shown;resumeStep=shown;when=ctx.currentTime+.04;$('play').textContent='Ⅱ';tick();cancelAnimationFrame(frameId);animateHead()
 }
 function stop(reset=true){
- playing=false;bus?.disconnect();queue=[];if(reset)shown=0;position();$('play').textContent='▶'
+ playing=false;cancelAnimationFrame(frameId);stepStart=null;bus?.disconnect();queue=[];if(reset)shown=0;position();$('play').textContent='▶'
 }
 $('play').onclick=()=>playing?stop(false):play()
 $('stop').onclick=()=>{stop();if(rec?.state==='recording')rec.stop()}
